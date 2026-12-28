@@ -1,6 +1,7 @@
 /// arthur厕所 v1.0 真实 tap 测试：四入口切换、磁力未配置提示、
 /// 单点结果底部菜单三操作、应用锁设置与解锁、历史入口可达。
 library;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -86,23 +87,17 @@ void main() {
     expect(find.text('最近看过'), findsOneWidget);
   });
 
-  testWidgets('磁力未配置：诚实提示 + 去设置按钮', (tester) async {
+  testWidgets('磁力默认模板：不用配置就能搜（v1.1 默认 ØMagnet）', (tester) async {
     final settings = await freshSettings();
-    var opened = false;
+    expect(settings.magnetTemplate, kDefaultMagnetTemplate);
+    expect(settings.magnetTemplateIsDefault, isTrue);
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(
-          body: ToiletMagnetPage(
-            settings: settings,
-            onOpenSettings: () => opened = true,
-          ),
-        ),
+        home: Scaffold(body: ToiletMagnetPage(settings: settings)),
       ),
     );
-    expect(find.text('磁力搜索源还没配置'), findsOneWidget);
-    await tester.tap(find.text('去设置'));
-    await tester.pump();
-    expect(opened, isTrue);
+    expect(find.text('输入关键词，点搜索'), findsOneWidget);
+    expect(find.text('磁力搜索源还没配置'), findsNothing);
   });
 
   testWidgets('单点结果弹底部菜单：迅雷/详情/复制三操作', (tester) async {
@@ -177,6 +172,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(home: ToiletSettingsPage(settings: settings)),
     );
+    await tester.ensureVisible(find.text('设置 PIN'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('设置 PIN'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, '1234');

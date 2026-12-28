@@ -1,6 +1,7 @@
-/// arthur厕所版 v1.0：独立包名/图标/数据，视频/漫画/小说/磁力四入口
-/// + 源导入 + 应用锁 + 历史。零预置源，源由 arthur 自己导入，
-/// Muse 不经手源内容。小屋保持干净，两边数据互不相通。
+/// arthur厕所版 v1.1：独立包名/图标/数据，视频/漫画/小说/磁力四入口
+/// + 追番（樱花隐藏预置）+ 源导入 + 进入密码 + 历史。
+/// 已有源包作 UI 层隐藏预置（只露「内置源」），全页强制黑。
+/// 小屋保持干净，两边数据互不相通。
 library;
 
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import '../core/app_state.dart';
 import '../services/toilet_services.dart';
 import 'manga_page.dart';
 import 'reader_page.dart';
+import 'sakura_anime_page.dart';
 import 'source_import_page.dart';
 import 'toilet_lock_page.dart';
 import 'toilet_magnet_page.dart';
@@ -31,6 +33,8 @@ class _ToiletAppState extends State<ToiletApp> {
   @override
   void initState() {
     super.initState();
+    // 全黑：厕所版恒 black 色板，子页面（小说书架/阅读）不再白。
+    widget.state.themeId = 'black';
     _settings = widget.settings;
     if (_settings == null) {
       ToiletSettings.load().then((s) {
@@ -48,9 +52,23 @@ class _ToiletAppState extends State<ToiletApp> {
       theme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.dark,
+        scaffoldBackgroundColor: const Color(0xFF111111),
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF5B8DEF),
+          seedColor: const Color(0xFF2DD4BF),
           brightness: Brightness.dark,
+          surface: const Color(0xFF1C1C1C),
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFF111111),
+          foregroundColor: Color(0xFFF2F2F2),
+        ),
+        navigationBarTheme: const NavigationBarThemeData(
+          backgroundColor: Color(0xFF17171C),
+          indicatorColor: Color(0xFF134E4A),
+        ),
+        dialogTheme: const DialogThemeData(backgroundColor: Color(0xFF1C1C1C)),
+        bottomSheetTheme: const BottomSheetThemeData(
+          backgroundColor: Color(0xFF1C1C1C),
         ),
       ),
       home: settings == null
@@ -108,6 +126,15 @@ class _ToiletShellState extends State<ToiletShell> {
       appBar: AppBar(
         title: const Text('arthur厕所'),
         actions: [
+          IconButton(
+            tooltip: '追番',
+            icon: const Icon(Icons.live_tv_rounded),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => SakuraAnimePage(state: widget.state),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: '最近看过',
             icon: const Icon(Icons.history_rounded),

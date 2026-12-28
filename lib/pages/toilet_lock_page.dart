@@ -1,6 +1,8 @@
-/// arthur厕所 v1.0 应用锁 + 设置页 + 历史页。
-/// PIN 设置/修改/关闭（哈希存储见 toilet_services），启动与回前台锁定。
-/// 最近任务模糊预览由原生 FLAG_SECURE 负责（toilet flavor，见 MainActivity）。
+/// arthur厕所 v1.1 应用锁 + 设置页 + 历史页。
+/// 第一次进不查密码、走设置 PIN 并选「以后每次进入要不要密码」；
+/// 开关开 = 冷启动与回前台都验，关 = 直进但 PIN 保留。
+/// 截图已放行（无 FLAG_SECURE）；最近任务预览由原生
+/// setRecentsScreenshotEnabled(false) 在 Android 13+ 关闭。
 library;
 
 import 'package:flutter/material.dart';
@@ -10,7 +12,10 @@ import '../services/manga_service.dart';
 import '../services/toilet_services.dart';
 import '../services/video_history.dart';
 
-/// 应用锁门：PIN 已开启时启动先锁，回前台（paused 后 resumed）再锁。
+bool _validPin(String pin) => pin.length >= 4 && RegExp(r'^\d+$').hasMatch(pin);
+
+/// 应用锁门：未完成首次设置 → 设置流程；已设置且开关开 →
+/// 启动先锁、回前台再锁；开关关 → 直进。
 class ToiletLockGate extends StatefulWidget {
   const ToiletLockGate({
     super.key,
@@ -27,9 +32,15 @@ class ToiletLockGate extends StatefulWidget {
 
 class _ToiletLockGateState extends State<ToiletLockGate>
     with WidgetsBindingObserver {
-  late bool _locked = widget.settings.pinEnabled;
+  late bool _needsSetup = !widget.settings.pinSetupDone;
+  late bool _locked =
+      !_needsSetup &&
+      widget.settings.pinEnabled &&
+      widget.settings.requirePinEachEntry;
   bool _wentBackground = false;
   final TextEditingController _pin = TextEditingController();
+  final TextEditingController _pinAgain = TextEditingController();
+  bool _requireEachEntry = true;
   String? _error;
 
   @override
@@ -42,6 +53,7 @@ class _ToiletLockGateState extends State<ToiletLockGate>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _pin.dispose();
+    _pinAgain.dispose();
     super.dispose();
   }
 
@@ -52,7 +64,8 @@ class _ToiletLockGateState extends State<ToiletLockGate>
       _wentBackground = true;
     } else if (state == AppLifecycleState.resumed && _wentBackground) {
       _wentBackground = false;
-      if (widget.settings.pinEnabled && !_locked) {
+      final s = widget.settings;
+      if (!_needsSetup && s.pinEnabled && s.requirePinEachEntry && !_locked) {
         setState(() {
           _locked = true;
           _pin.clear();
@@ -74,8 +87,33 @@ class _ToiletLockGateState extends State<ToiletLockGate>
     }
   }
 
+  Future<void> _finishSetup() async {
+    final pin = _pin.text.trim();
+    if (!_validPin(pin)) {
+      setState(() => _error = 'PIN 至少 4 位数字');
+      return;
+    }
+    if (_pinAgain.text.trim() != pin) {
+      setState(() => _error = '两次输入不一致');
+      return;
+    }
+    await widget.settings.completePinSetup(
+      pin,
+      requireEachEntry: _requireEachEntry,
+    );
+    if (!mounted) return;
+    setState(() {
+      _needsSetup = false;
+      _locked = false;
+      _pin.clear();
+      _pinAgain.clear();
+      _error = null;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_needsSetup) return _setupScaffold();
     if (!_locked) return widget.child;
     return Scaffold(
       body: Center(
@@ -105,6 +143,76 @@ class _ToiletLockGateState extends State<ToiletLockGate>
               ),
               const SizedBox(height: 16),
               FilledButton(onPressed: _unlock, child: const Text('解锁')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _setupScaffold() {
+    return Scaffold(
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Icon(Icons.lock_person_rounded, size: 48),
+              const SizedBox(height: 16),
+              const Text(
+                '第一次进，先设个密码',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '这次不用输密码。设好之后，要不要每次进都输，你说了算。',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 20),
+              TextField(
+                controller: _pin,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  hintText: '设置 PIN（至少 4 位数字）',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _pinAgain,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _finishSetup(),
+                decoration: InputDecoration(
+                  hintText: '再输入一次确认',
+                  border: const OutlineInputBorder(),
+                  errorText: _error,
+                ),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('以后每次进入都要输密码'),
+                subtitle: const Text('冷启动和切回来都要输；关掉就直进，密码保留'),
+                value: _requireEachEntry,
+                onChanged: (v) => setState(() => _requireEachEntry = v),
+              ),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: _finishSetup,
+                child: const Text('设置好，进入厕所'),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                '忘记 PIN 没有后门，只能清应用数据重来，记牢一点。',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12),
+              ),
             ],
           ),
         ),
@@ -164,23 +272,24 @@ class _ToiletSettingsPageState extends State<ToiletSettingsPage> {
     );
   }
 
-  bool _validPin(String? pin) =>
-      pin != null && pin.length >= 4 && RegExp(r'^\d+$').hasMatch(pin);
+  /// 验当前 PIN（改 PIN / 拨开关前都要过这一关）。
+  Future<bool> _verifyCurrentPin() async {
+    final old = await _askPin('输入当前 PIN', hint: '当前 PIN');
+    if (!mounted || old == null) return false;
+    if (!widget.settings.verifyPin(old)) {
+      _toast('当前 PIN 不对');
+      return false;
+    }
+    return true;
+  }
 
   Future<void> _setOrChangePin() async {
     final s = widget.settings;
-    if (s.pinEnabled) {
-      final old = await _askPin('输入当前 PIN', hint: '当前 PIN');
-      if (!mounted) return;
-      if (old == null) return;
-      if (!s.verifyPin(old)) {
-        _toast('当前 PIN 不对');
-        return;
-      }
-    }
+    if (s.pinEnabled && !await _verifyCurrentPin()) return;
+    if (!mounted) return;
     final pin = await _askPin(s.pinEnabled ? '设置新 PIN' : '设置 PIN');
     if (!mounted) return;
-    if (!_validPin(pin)) {
+    if (pin == null || !_validPin(pin)) {
       if (pin != null) _toast('PIN 至少 4 位数字');
       return;
     }
@@ -190,24 +299,21 @@ class _ToiletSettingsPageState extends State<ToiletSettingsPage> {
       _toast('两次输入不一致');
       return;
     }
-    await s.setPin(pin!);
+    await s.setPin(pin);
     if (!mounted) return;
     setState(() {});
-    _toast('应用锁已开启');
+    _toast('PIN 已保存');
   }
 
-  Future<void> _disablePin() async {
-    final old = await _askPin('输入当前 PIN 关闭应用锁', hint: '当前 PIN');
-    if (!mounted) return;
-    if (old == null) return;
-    if (!widget.settings.verifyPin(old)) {
-      _toast('当前 PIN 不对');
+  Future<void> _toggleRequireEachEntry(bool value) async {
+    if (!await _verifyCurrentPin()) {
+      if (mounted) setState(() {});
       return;
     }
-    await widget.settings.clearPin();
+    await widget.settings.setRequirePinEachEntry(value);
     if (!mounted) return;
     setState(() {});
-    _toast('应用锁已关闭');
+    _toast(value ? '以后每次进入都要输 PIN' : '以后直进，PIN 保留');
   }
 
   @override
@@ -223,10 +329,13 @@ class _ToiletSettingsPageState extends State<ToiletSettingsPage> {
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 8),
-          const Text(
-            '零预置：地址由你自己填。模板里用 {keyword} 表示关键词位置，'
-            '例如 https://你的搜索站/search/{keyword}（示例域名不可用，'
-            '请填你自己的地址）。留空即未配置。',
+          Text(
+            s.magnetTemplateIsDefault
+                ? '已默认 ØMagnet（0mag.net），不用填就能搜。'
+                      '想换站就改下面的模板，{keyword} 是关键词位置；'
+                      '清空保存即恢复默认。'
+                : '当前用你自定义的模板，{keyword} 是关键词位置；'
+                      '清空保存即恢复默认 ØMagnet。',
           ),
           const SizedBox(height: 12),
           TextField(
@@ -241,40 +350,48 @@ class _ToiletSettingsPageState extends State<ToiletSettingsPage> {
           FilledButton(
             onPressed: () async {
               await s.setMagnetTemplate(_template.text);
-              if (mounted) {
-                setState(() {});
-                _toast(s.magnetConfigured ? '磁力搜索地址已保存' : '已清空，磁力搜索未配置');
-              }
+              if (!mounted) return;
+              _template.text = s.magnetTemplate;
+              setState(() {});
+              _toast(s.magnetTemplateIsDefault ? '已恢复默认 ØMagnet' : '磁力搜索地址已保存');
             },
             child: const Text('保存搜索地址'),
           ),
           const Divider(height: 40),
           const Text(
-            '应用锁',
+            '进入密码',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 8),
           Text(
             s.pinEnabled
-                ? '已开启：启动与回前台要输入 PIN，最近任务预览已模糊（FLAG_SECURE）。'
-                : '未开启。开启后启动与回前台要输入 PIN；'
-                      '最近任务预览始终模糊（FLAG_SECURE）。',
+                ? (s.requirePinEachEntry
+                      ? '已开启：冷启动和切回来都要输 PIN。'
+                      : 'PIN 已设置，但每次进入不查，打开下面开关就恢复查。')
+                : '还没设置 PIN。',
           ),
-          const SizedBox(height: 12),
+          if (s.pinEnabled)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('每次进入都要输密码'),
+              subtitle: const Text('拨动开关要先验当前 PIN'),
+              value: s.requirePinEachEntry,
+              onChanged: _toggleRequireEachEntry,
+            ),
+          const SizedBox(height: 8),
           Row(
             children: [
               FilledButton(
                 onPressed: _setOrChangePin,
                 child: Text(s.pinEnabled ? '修改 PIN' : '设置 PIN'),
               ),
-              if (s.pinEnabled) ...[
-                const SizedBox(width: 12),
-                OutlinedButton(
-                  onPressed: _disablePin,
-                  child: const Text('关闭应用锁'),
-                ),
-              ],
             ],
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            '截图可以正常截。最近任务预览在 Android 13 以上不露内容。\n'
+            '忘记 PIN 没有后门，只能清应用数据重来。',
+            style: TextStyle(fontSize: 12),
           ),
         ],
       ),
@@ -317,7 +434,7 @@ class _ToiletHistoryPageState extends State<ToiletHistoryPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('最近看过')),
       body: empty
-          ? const Center(child: Text('还没有历史，导入源看点东西就会出现在这里'))
+          ? const Center(child: Text('还没有历史，看点东西就会出现在这里'))
           : ListView(
               children: [
                 if (videos.isNotEmpty) ...[

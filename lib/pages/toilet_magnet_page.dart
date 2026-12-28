@@ -1,6 +1,7 @@
-/// arthur厕所 v1.0 磁力搜索页（第四入口）。
-/// 搜索源 0magnet 的地址由 arthur 在设置里填模板，默认留空、
-/// 未配置时诚实提示；本页零预置任何站点地址。
+/// arthur厕所 v1.1 磁力搜索页（第四入口）。
+/// 默认 ØMagnet（0mag.net），设置里可改模板；两段式解析：
+/// 搜索页详情链接 → 详情页 input#input-magnet。主站连不上时
+/// 切中文镜像 xcili.net 并在页面上明说，不静默换源。
 /// 单点结果弹底部菜单：迅雷下载 / 查看详情 / 复制磁力链接。
 library;
 
@@ -82,6 +83,8 @@ class _ToiletMagnetPageState extends State<ToiletMagnetPage> {
     super.dispose();
   }
 
+  String? _mirrorNotice;
+
   Future<void> _search() async {
     final kw = _keyword.text.trim();
     if (kw.isEmpty) return;
@@ -90,21 +93,47 @@ class _ToiletMagnetPageState extends State<ToiletMagnetPage> {
       setState(() {
         _searched = true;
         _results = const [];
-        _error = widget.settings.magnetConfigured
-            ? '搜索地址模板拼不出有效链接，检查一下设置里的模板'
-            : null;
+        _error = '搜索地址模板拼不出有效链接，检查一下设置里的模板';
       });
       return;
     }
     setState(() {
       _loading = true;
       _error = null;
+      _mirrorNotice = null;
     });
+    final fetch = widget.fetcher ?? _defaultFetcher;
     try {
-      final html = await (widget.fetcher ?? _defaultFetcher)(uri);
+      var searchUri = uri;
+      String html;
+      try {
+        html = await fetch(searchUri);
+      } catch (e) {
+        // 默认模板主站连不上：切中文镜像同路径，页面上明说。
+        if (!widget.settings.magnetTemplateIsDefault ||
+            uri.host == kMagnetMirrorHost) {
+          rethrow;
+        }
+        searchUri = uri.replace(host: kMagnetMirrorHost);
+        html = await fetch(searchUri);
+        _mirrorNotice = '主站 0mag.net 连不上，已切镜像 $kMagnetMirrorHost';
+      }
+      // 两段式：搜索页先拿详情链接，再逐条进详情页取磁力；
+      // 搜索页直接带磁力的站走通用解析，两边合并去重。
+      final direct = parseMagnetResults(html);
+      final hits = parseMagnetSearchHits(html, searchUri);
+      final resolved = hits.isEmpty
+          ? const <MagnetResult>[]
+          : await resolveMagnetHits(hits, fetch);
+      final seen = <String>{};
+      final merged = <MagnetResult>[];
+      for (final r in [...resolved, ...direct]) {
+        final key = (r.infoHash.isEmpty ? r.magnet : r.infoHash).toLowerCase();
+        if (seen.add(key)) merged.add(r);
+      }
       if (!mounted) return;
       setState(() {
-        _results = parseMagnetResults(html);
+        _results = merged;
         _searched = true;
         _loading = false;
       });
@@ -214,7 +243,6 @@ class _ToiletMagnetPageState extends State<ToiletMagnetPage> {
 
   @override
   Widget build(BuildContext context) {
-    final configured = widget.settings.magnetConfigured;
     return Column(
       children: [
         Padding(
@@ -241,42 +269,24 @@ class _ToiletMagnetPageState extends State<ToiletMagnetPage> {
             ],
           ),
         ),
-        Expanded(child: _body(configured)),
+        Expanded(child: _body()),
       ],
     );
   }
 
-  Widget _body(bool configured) {
-    if (!configured && widget.initialResults == null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.link_off_rounded, size: 40),
-              const SizedBox(height: 12),
-              const Text(
-                '磁力搜索源还没配置',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                '这里零预置：把 0magnet 的搜索地址模板填到设置里就能搜，'
-                '模板里用 {keyword} 表示关键词位置。',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: widget.onOpenSettings,
-                child: const Text('去设置'),
-              ),
-            ],
-          ),
+  Widget _body() {
+    if (_loading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: 12),
+            Text('搜索中，正在逐条取磁力链接…'),
+          ],
         ),
       );
     }
-    if (_loading) return const Center(child: CircularProgressIndicator());
     if (_error != null) {
       return Center(
         child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!)),
@@ -288,20 +298,38 @@ class _ToiletMagnetPageState extends State<ToiletMagnetPage> {
     if (_results.isEmpty) {
       return const Center(child: Text('没搜到磁力结果，换个关键词试试'));
     }
-    return ListView.separated(
-      itemCount: _results.length,
-      separatorBuilder: (_, _) => const Divider(height: 1),
-      itemBuilder: (context, i) {
-        final r = _results[i];
-        return ListTile(
-          leading: const Icon(Icons.link_rounded),
-          title: Text(r.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-          subtitle: Text(
-            [r.size, r.date].where((s) => s.isNotEmpty).join(' · '),
+    return Column(
+      children: [
+        if (_mirrorNotice != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(_mirrorNotice!, style: const TextStyle(fontSize: 12)),
+            ),
           ),
-          onTap: () => _showActions(r),
-        );
-      },
+        Expanded(
+          child: ListView.separated(
+            itemCount: _results.length,
+            separatorBuilder: (_, _) => const Divider(height: 1),
+            itemBuilder: (context, i) {
+              final r = _results[i];
+              return ListTile(
+                leading: const Icon(Icons.link_rounded),
+                title: Text(
+                  r.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  [r.size, r.date].where((s) => s.isNotEmpty).join(' · '),
+                ),
+                onTap: () => _showActions(r),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }
