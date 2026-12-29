@@ -12,7 +12,8 @@ void main() {
     final q = buildExcludedSearchQuery(' 番号 ');
     expect(q, startsWith('番号'));
     expect(q, contains('-AI生成'));
-    expect(q, isNot(contains('-AI生成 -AI生成')));
+    // 精确 token 计数：默认标签含 -AI生成图，子串判断会误报重复。
+    expect(q.split(' ').where((t) => t == '-AI生成').length, 1);
     expect(activeExcludeTags(), isNotEmpty);
     expect(
       buildExcludedSearchQuery(
